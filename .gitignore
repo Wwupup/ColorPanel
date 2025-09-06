@@ -1,6 +1,6 @@
-install
-build
-CLAUDE.md
-.vscode
-logs
-config
+/install
+/build
+/CLAUDE.md
+/.vscode
+/logs
+/config
