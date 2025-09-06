@@ -1,2 +1,6 @@
 install
 build
+CLAUDE.md
+.vscode
+logs
+config

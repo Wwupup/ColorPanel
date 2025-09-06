@@ -3,12 +3,34 @@
 #include <imgui.h>
 #include <backends/imgui_impl_glfw.h>
 #include <backends/imgui_impl_opengl3.h>
-#include <spdlog/spdlog.h>
-#include <iostream>
+#include "logger.h"
+#include <filesystem>
+
+#ifdef WIN32
+#include <windows.h>
+#endif
+
+#include "system_monitor.h"
 
 static void glfw_error_callback(int error, const char* description)
 {
-    spdlog::error("GLFW Error {}: {}", error, description);
+    LOG_ERROR("GLFW Error {}: {}", error, description);
+}
+
+// Ensure config directory exists and return imgui.ini path
+static std::string setup_config_directory()
+{
+    std::filesystem::path config_dir = "config";
+    
+    // Create config directory if it doesn't exist
+    if (!std::filesystem::exists(config_dir))
+    {
+        std::filesystem::create_directories(config_dir);
+        LOG_INFO("Created config directory: {}", config_dir.string());
+    }
+    
+    std::filesystem::path imgui_ini_path = config_dir / "imgui.ini";
+    return imgui_ini_path.string();
 }
 
 class ColorPanel
@@ -16,12 +38,27 @@ class ColorPanel
 private:
     ImVec4 background_color{0.45f, 0.55f, 0.60f, 1.00f};
     bool show_color_picker = false;
+    SystemMonitor system_monitor;
 
 public:
+    bool initialize()
+    {
+        return system_monitor.initialize();
+    }
+    
+    void shutdown()
+    {
+        system_monitor.shutdown();
+    }
     void render()
     {
-        // Create main window
-        ImGui::Begin(u8"ColorPanel - 调色盘工具");
+        // Update system monitoring data
+        system_monitor.update();
+        const auto& stats = system_monitor.get_stats();
+        
+        // Create main window with fixed size to accommodate status bar
+        ImGui::SetNextWindowSize(ImVec2(400, 200), ImGuiCond_FirstUseEver);
+        ImGui::Begin(u8"ColorPanel - 调色盘工具", nullptr, ImGuiWindowFlags_NoResize);
         
         ImGui::Text(u8"欢迎使用调色盘工具！");
         ImGui::Spacing();
@@ -40,6 +77,11 @@ public:
         ImGui::Spacing();
         ImGui::Text(u8"当前背景色 RGB: %.2f, %.2f, %.2f", 
                    background_color.x, background_color.y, background_color.z);
+        
+        ImGui::Separator();
+        
+        // Status bar at the bottom
+        render_status_bar(stats);
         
         ImGui::End();
         
@@ -63,7 +105,7 @@ public:
             if (ImGui::Button(u8"确定", ImVec2(100, 30)))
             {
                 show_color_picker = false;
-                spdlog::info("Background color changed to RGB({:.2f}, {:.2f}, {:.2f})", 
+                LOG_INFO("Background color changed to RGB({:.2f}, {:.2f}, {:.2f})", 
                            background_color.x, background_color.y, background_color.z);
             }
             
@@ -78,17 +120,57 @@ public:
         }
     }
     
+private:
+    void render_status_bar(const SystemStats& stats)
+    {
+        ImGui::Text(u8"系统状态");
+        
+        // CPU Usage
+        ImGui::Text("CPU: %.1f%%", stats.cpu_usage);
+        ImGui::SameLine();
+        ImGui::ProgressBar(stats.cpu_usage / 100.0f, ImVec2(80, 0));
+        
+        ImGui::SameLine();
+        ImGui::Dummy(ImVec2(10, 0)); // Spacing
+        ImGui::SameLine();
+        
+        // Memory Usage
+        ImGui::Text(u8"内存: %zu/%zu MB (%.1f%%)", 
+                   stats.memory_used_mb, stats.memory_total_mb, stats.memory_usage);
+        
+        // GPU Info on second line
+        if (!stats.gpu_name.empty() && stats.gpu_name != "Unknown")
+        {
+            ImGui::Text("GPU: %s", stats.gpu_name.c_str());
+            if (stats.gpu_usage > 0.0f)
+            {
+                ImGui::SameLine();
+                ImGui::Text("(%.1f%%)", stats.gpu_usage);
+            }
+        }
+        else
+        {
+            ImGui::Text("GPU: %s", stats.gpu_name.c_str());
+        }
+    }
+
+public:
     const ImVec4& getBackgroundColor() const { return background_color; }
 };
 
-int main()
+// Application entry point for both console and WIN32
+int run_application()
 {
-    // 设置GLFW错误回调
+    // Initialize logger first
+    Logger::init();
+    LOG_INFO("ColorPanel application starting");
+    
+    // Set GLFW error callback
     glfwSetErrorCallback(glfw_error_callback);
     
     if (!glfwInit())
     {
-        spdlog::error("Failed to initialize GLFW");
+        LOG_ERROR("Failed to initialize GLFW");
         return -1;
     }
 
@@ -101,7 +183,7 @@ int main()
     GLFWwindow* window = glfwCreateWindow(800, 600, u8"ColorPanel - 调色盘工具", nullptr, nullptr);
     if (window == nullptr)
     {
-        spdlog::error("Failed to create GLFW window");
+        LOG_ERROR("Failed to create GLFW window");
         glfwTerminate();
         return -1;
     }
@@ -112,16 +194,22 @@ int main()
     // 初始化GLAD
     if (!gladLoadGLLoader((GLADloadproc)glfwGetProcAddress))
     {
-        spdlog::error("Failed to initialize GLAD");
+        LOG_ERROR("Failed to initialize GLAD");
         glfwTerminate();
         return -1;
     }
 
+    // Setup config directory and ImGui ini file path
+    static std::string imgui_ini_path = setup_config_directory();
+    
     // Setup ImGui context
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
     ImGuiIO& io = ImGui::GetIO(); (void)io;
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+    
+    // Set custom ini file path
+    io.IniFilename = imgui_ini_path.c_str();
 
     // Setup ImGui style
     ImGui::StyleColorsDark();
@@ -137,10 +225,16 @@ int main()
     ImGui_ImplGlfw_InitForOpenGL(window, true);
     ImGui_ImplOpenGL3_Init(glsl_version);
 
-    // 创建调色盘应用
+    // Create ColorPanel application
     ColorPanel color_panel;
     
-    spdlog::info("ColorPanel application started");
+    // Initialize system monitoring
+    if (!color_panel.initialize())
+    {
+        LOG_WARN("System monitoring initialization failed, but continuing...");
+    }
+    
+    LOG_INFO("ColorPanel GUI initialized successfully");
 
     // 主循环
     while (!glfwWindowShouldClose(window))
@@ -171,7 +265,9 @@ int main()
         glfwSwapBuffers(window);
     }
 
-    // 清理
+    // Cleanup
+    color_panel.shutdown();
+    
     ImGui_ImplOpenGL3_Shutdown();
     ImGui_ImplGlfw_Shutdown();
     ImGui::DestroyContext();
@@ -179,6 +275,21 @@ int main()
     glfwDestroyWindow(window);
     glfwTerminate();
 
-    spdlog::info("ColorPanel application terminated");
+    LOG_INFO("ColorPanel application terminated");
+    Logger::shutdown();
     return 0;
+}
+
+// WIN32 application entry point
+#ifdef WIN32
+int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine, int nCmdShow)
+{
+    return run_application();
+}
+#endif
+
+// Console application entry point
+int main()
+{
+    return run_application();
 }

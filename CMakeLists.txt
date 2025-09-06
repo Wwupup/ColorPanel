@@ -98,7 +98,12 @@ set_target_properties(${PROJECT_NAME} PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin
 )
 
-# Windows specific settings (removed WIN32_EXECUTABLE for console app)
+# Windows specific settings - Enable WIN32 application (no console)
+if(WIN32)
+    set_target_properties(${PROJECT_NAME} PROPERTIES
+        WIN32_EXECUTABLE TRUE
+    )
+endif()
 
 # Copy dependencies to output directory
 if(WIN32)
@@ -110,12 +115,26 @@ if(WIN32)
                 $<TARGET_FILE_DIR:${PROJECT_NAME}>)
     endif()
     
-    # Copy other runtime dependencies
+    # Copy assets directory to output directory
     add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_directory
             ${CMAKE_SOURCE_DIR}/assets
             $<TARGET_FILE_DIR:${PROJECT_NAME}>/assets
         COMMENT "Copying assets to output directory"
+    )
+    
+    # Create config directory in output directory
+    add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E make_directory
+            $<TARGET_FILE_DIR:${PROJECT_NAME}>/config
+        COMMENT "Creating config directory in output"
+    )
+    
+    # Create logs directory in output directory
+    add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E make_directory
+            $<TARGET_FILE_DIR:${PROJECT_NAME}>/logs
+        COMMENT "Creating logs directory in output"
     )
 endif()
 
@@ -131,6 +150,17 @@ install(TARGETS glad imgui
     RUNTIME DESTINATION bin
     LIBRARY DESTINATION lib
     ARCHIVE DESTINATION lib
+)
+
+# Install config directory
+install(DIRECTORY ${CMAKE_SOURCE_DIR}/config/
+    DESTINATION config
+    FILES_MATCHING PATTERN "*.md"
+)
+
+# Install assets directory
+install(DIRECTORY ${CMAKE_SOURCE_DIR}/assets/
+    DESTINATION assets
 )
 
 # Set startup project for Visual Studio
